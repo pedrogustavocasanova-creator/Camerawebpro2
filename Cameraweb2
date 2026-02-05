@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Câmera Web Pro</title>
+    <!-- Tailwind apenas para estilos visuais secundários -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+    <style>
+        /* CSS NATIVO CRÍTICO - GARANTE QUE A UI EXISTA MESMO SEM CDN */
+        :root {
+            --ui-bg: rgba(0, 0, 0, 0.7);
+            --accent: #3b82f6;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+            color: #fff;
+            font-family: sans-serif;
+            overflow: hidden;
+            position: fixed; /* Impede scroll e saltos de layout */
+        }
+
+        /* CAMADA 1: VÍDEO (FUNDO) */
+        #camera-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            background: #111;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #video-stream {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        /* CAMADA 2: INTERFACE DO USUÁRIO (SEMPRE ACIMA) */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 100; /* Valor alto para garantir visibilidade */
+            display: flex;
+            flex-direction: column;
+            pointer-events: none; /* Permite cliques passarem para o vídeo se necessário, mas botões terão 'auto' */
+        }
+
+        .header-ui {
+            padding: 20px;
+            pointer-events: auto;
+        }
+
+        .footer-ui {
+            margin-top: auto;
+            height: 160px;
+            background: linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 100%);
+            display: flex;
+            align-items: center;
+            justify-content: space-around;
+            padding-bottom: env(safe-area-inset-bottom, 20px);
+            pointer-events: auto;
+        }
+
+        /* COMPONENTES DA UI */
+        .shutter-btn {
+            width: 80px;
+            height: 80px;
+            background-color: #fff;
+            border: 5px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            cursor: pointer;
+            pointer-events: auto;
+            box-shadow: 0 0 15px rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .shutter-btn:active {
+            transform: scale(0.92);
+            background-color: #ddd;
+        }
+
+        .preview-btn {
+            width: 55px;
+            height: 55px;
+            border-radius: 12px;
+            background-color: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            background-size: cover;
+            background-position: center;
+        }
+
+        /* FLASH E OVERLAYS */
+        #flash-effect {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #fff;
+            z-index: 200;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .flash-active {
+            animation: flashAnim 0.3s ease-out;
+        }
+
+        @keyframes flashAnim {
+            0% { opacity: 0; }
+            20% { opacity: 1; }
+            100% { opacity: 0; }
+        }
+
+        /* GALERIA */
+        #gallery-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            z-index: 300;
+            display: none; /* Controlado via JS */
+            flex-direction: column;
+        }
+
+        .gallery-header {
+            padding: 20px;
+            background: #111;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #222;
+        }
+
+        .gallery-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 15px;
+        }
+
+        .photo-card {
+            background: #1a1a1a;
+            border-radius: 15px;
+            padding: 12px;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            border: 1px solid #333;
+        }
+
+        .photo-card img {
+            width: 70px;
+            height: 70px;
+            object-fit: cover;
+            border-radius: 10px;
+        }
+
+        .btn-download {
+            background: var(--accent);
+            color: white;
+            border: none;
+            padding: 10px 18px;
+            border-radius: 10px;
+            font-weight: bold;
+            font-size: 13px;
+            text-transform: uppercase;
+        }
+
+        /* TELAS DE ESTADO */
+        #permission-screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            z-index: 500;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 40px;
+            text-align: center;
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- Efeito de Flash -->
+    <div id="flash-effect"></div>
+
+    <!-- 1. Tela de Permissão (Início Obrigatório) -->
+    <div id="permission-screen">
+        <div class="mb-6 w-20 h-20 bg-blue-600 rounded-3xl flex items-center justify-center shadow-lg">
+            <i class="fas fa-camera text-3xl"></i>
+        </div>
+        <h1 class="text-2xl font-bold mb-2">Câmera Web</h1>
+        <p class="text-zinc-400 mb-8 text-sm">O site precisa de acesso à câmera para funcionar. Suas fotos serão salvas apenas neste dispositivo.</p>
+        <button id="btn-activate" class="w-full max-w-xs bg-white text-black font-black py-4 rounded-2xl active:scale-95 transition-transform uppercase tracking-wider">
+            Ativar Câmera
+        </button>
+    </div>
+
+    <!-- 2. Fundo da Câmera -->
+    <div id="camera-container">
+        <video id="video-stream" autoplay playsinline muted></video>
+    </div>
+
+    <!-- 3. Interface Principal (UI) -->
+    <div id="ui-layer">
+        <div class="header-ui">
+            <div class="inline-flex items-center gap-2 bg-black/40 px-4 py-2 rounded-full border border-white/10">
+                <div class="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                <span class="text-[10px] font-bold uppercase tracking-widest">Live</span>
+            </div>
+        </div>
+
+        <div class="footer-ui">
+            <!-- Botão Galeria / Preview -->
+            <div id="btn-gallery" class="preview-btn">
+                <i class="fas fa-folder-open text-zinc-500 text-lg"></i>
+            </div>
+
+            <!-- Botão Tirar Foto -->
+            <button id="btn-shutter" class="shutter-btn">
+                <div class="w-14 h-14 rounded-full border border-black/5"></div>
+            </button>
+
+            <!-- Espaço para equilíbrio visual (como no Android) -->
+            <div class="w-[55px]"></div>
+        </div>
+    </div>
+
+    <!-- 4. Modal de Galeria -->
+    <div id="gallery-modal">
+        <div class="gallery-header">
+            <button id="btn-close-gallery" class="p-2 text-xl"><i class="fas fa-arrow-left"></i></button>
+            <span class="font-bold uppercase text-xs tracking-widest">Suas Fotos</span>
+            <div class="w-10"></div>
+        </div>
+        <div id="gallery-list" class="gallery-content">
+            <!-- Fotos injetadas via JS -->
+        </div>
+        <div id="empty-state" class="hidden absolute inset-0 flex flex-col items-center justify-center text-zinc-600 pointer-events-none">
+            <i class="fas fa-image text-5xl mb-4"></i>
+            <p>Nenhuma foto capturada</p>
+        </div>
+    </div>
+
+    <canvas id="capture-canvas" class="hidden"></canvas>
+
+    <script>
+        // Elementos
+        const video = document.getElementById('video-stream');
+        const btnActivate = document.getElementById('btn-activate');
+        const btnShutter = document.getElementById('btn-shutter');
+        const btnGallery = document.getElementById('btn-gallery');
+        const btnCloseGallery = document.getElementById('btn-close-gallery');
+        const permissionScreen = document.getElementById('permission-screen');
+        const galleryModal = document.getElementById('gallery-modal');
+        const galleryList = document.getElementById('gallery-list');
+        const flashEffect = document.getElementById('flash-effect');
+        const canvas = document.getElementById('capture-canvas');
+
+        let db;
+        let photoCount = 0;
+
+        // --- 1. INDEXED DB (PERSISTÊNCIA) ---
+        const request = indexedDB.open("CameraAppDB", 1);
+        request.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('photos')) {
+                db.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+            }
+        };
+        request.onsuccess = (e) => {
+            db = e.target.result;
+            refreshUI();
+        };
+
+        // --- 2. GESTÃO DA CÂMERA ---
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { 
+                        facingMode: "environment",
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    },
+                    audio: false
+                });
+                
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    permissionScreen.classList.add('hidden');
+                };
+            } catch (err) {
+                console.error("Erro câmera:", err);
+                alert("Não foi possível acessar a câmera. Certifique-se de que deu permissão nas configurações do site.");
+            }
+        }
+
+        // --- 3. CAPTURA DE FOTO ---
+        function takePhoto() {
+            // Efeito Flash
+            flashEffect.classList.remove('flash-active');
+            void flashEffect.offsetWidth; 
+            flashEffect.classList.add('flash-active');
+
+            // Desenhar no Canvas
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0);
+
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            const photoEntry = {
+                data: dataUrl,
+                name: `CAPTURA_${Date.now()}.jpg`,
+                timestamp: new Date().toLocaleString()
+            };
+
+            // Salvar no Banco
+            const transaction = db.transaction(['photos'], 'readwrite');
+            transaction.objectStore('photos').add(photoEntry).onsuccess = refreshUI;
+        }
+
+        // --- 4. ATUALIZAR INTERFACE ---
+        function refreshUI() {
+            const store = db.transaction(['photos'], 'readonly').objectStore('photos');
+            store.getAll().onsuccess = (e) => {
+                const photos = e.target.result;
+                photoCount = photos.length;
+                
+                // Atualizar miniatura na UI principal
+                if (photos.length > 0) {
+                    const last = photos[photos.length - 1];
+                    btnGallery.style.backgroundImage = `url(${last.data})`;
+                    btnGallery.innerHTML = '';
+                    document.getElementById('empty-state').classList.add('hidden');
+                } else {
+                    btnGallery.style.backgroundImage = 'none';
+                    btnGallery.innerHTML = '<i class="fas fa-folder-open text-zinc-500 text-lg"></i>';
+                    document.getElementById('empty-state').classList.remove('hidden');
+                }
+
+                // Popular Lista da Galeria
+                galleryList.innerHTML = '';
+                [...photos].reverse().forEach(p => {
+                    const card = document.createElement('div');
+                    card.className = "photo-card";
+                    card.innerHTML = `
+                        <img src="${p.data}">
+                        <div class="flex-1 min-w-0">
+                            <p class="text-white text-xs font-bold truncate">${p.name}</p>
+                            <p class="text-zinc-500 text-[10px] uppercase font-bold">${p.timestamp}</p>
+                        </div>
+                        <button onclick="handleDownload('${p.data}', '${p.name}')" class="btn-download">
+                            <i class="fas fa-download"></i>
+                        </button>
+                    `;
+                    galleryList.appendChild(card);
+                });
+            };
+        }
+
+        // --- 5. DOWNLOAD BINÁRIO (BLOB) ---
+        window.handleDownload = (dataUrl, filename) => {
+            // Converter DataURL para Blob para máxima compatibilidade Android/Chrome
+            const parts = dataUrl.split(';base64,');
+            const contentType = parts[0].split(':')[1];
+            const raw = window.atob(parts[1]);
+            const rawLength = raw.length;
+            const uInt8Array = new Uint8Array(rawLength);
+
+            for (let i = 0; i < rawLength; ++i) {
+                uInt8Array[i] = raw.charCodeAt(i);
+            }
+
+            const blob = new Blob([uInt8Array], { type: contentType });
+            const url = window.URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            
+            setTimeout(() => {
+                window.URL.revokeObjectURL(url);
+                document.body.removeChild(a);
+            }, 100);
+        };
+
+        // --- EVENTOS ---
+        btnActivate.addEventListener('click', startCamera);
+        btnShutter.addEventListener('click', takePhoto);
+        btnGallery.addEventListener('click', () => galleryModal.style.display = 'flex');
+        btnCloseGallery.addEventListener('click', () => galleryModal.style.display = 'none');
+
+    </script>
+</body>
+</html>
+
+
